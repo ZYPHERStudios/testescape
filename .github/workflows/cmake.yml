@@ -1,0 +1,80 @@
+on:
+  push:
+    paths:
+      - 'src/**'
+      - 'CMakeLists.txt'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'CMakeLists.txt'
+  workflow_dispatch:
+
+env:
+  APP_NAME: testescape
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cmake:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            suffix: linux
+          - os: macos-latest
+            suffix: macos
+          - os: windows-latest
+            suffix: windows.exe
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y libusb-1.0-0-dev pkg-config
+
+      - if: runner.os == 'macOS'
+        run: brew install libusb
+
+      - if: runner.os == 'Windows'
+        run: |
+          C:\vcpkg\vcpkg.exe install libusb:x64-windows pkgconf:x64-windows
+          echo "C:\vcpkg\installed\x64-windows\tools\pkgconf" >> $env:GITHUB_PATH
+
+      - if: runner.os != 'Windows'
+        run: cmake -B build
+
+      - if: runner.os == 'Windows'
+        run: cmake -B build -DCMAKE_TOOLCHAIN_FILE=C:\vcpkg\scripts\buildsystems\vcpkg.cmake
+
+      - run: |
+          cmake --build build
+
+      - shell: bash
+        run: |
+          mkdir -p dist
+          if ! [ "$RUNNER_OS" = "Windows" ]; then
+            cp bin/${{ env.APP_NAME }} dist/${{ env.APP_NAME }}-${{ matrix.suffix }}
+          else
+            cp bin/Debug/${{ env.APP_NAME }}.exe dist/${{ env.APP_NAME }}-${{ matrix.suffix }}
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.APP_NAME }}-${{ matrix.suffix }}
+          path: dist/
+
+      - if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: dev
+          name: Development Build
+          body:
+          files: dist/${{ env.APP_NAME }}-${{ matrix.suffix }}
